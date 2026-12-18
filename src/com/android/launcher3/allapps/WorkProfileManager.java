@@ -30,6 +30,7 @@ import static com.android.launcher3.model.data.AppsListData.FLAG_QUIET_MODE_ENAB
 import static com.android.launcher3.model.data.AppsListData.FLAG_WORK_PROFILE_QUIET_MODE_ENABLED;
 
 import android.os.UserHandle;
+import android.os.UserManager;
 import android.util.Log;
 import android.view.View;
 
@@ -61,18 +62,27 @@ public class WorkProfileManager extends UserProfileManager
     private final ActivityAllAppsContainerView<?> mAllApps;
     private WorkUtilityView mWorkUtilityView;
     private final Predicate<UserHandle> mWorkProfileMatcher;
+    private final UserManager mUserManager;
 
     public WorkProfileManager(ActivityAllAppsContainerView allApps,
             StatsLogManager statsLogManager, UserCache userCache) {
         super(statsLogManager, userCache);
         mAllApps = allApps;
         mWorkProfileMatcher = (user) -> userCache.getUserInfo(user).isWork();
+        mUserManager = allApps.getContext().getSystemService(UserManager.class);
     }
 
     /**
      * Posts quite mode enable/disable call for work profile user
      */
     public void setWorkProfileEnabled(boolean enabled) {
+        if (enabled && isPrivateSpaceProfile()) {
+            // Keep the paused card until the private space is actually unlocked: the unlock flow
+            // can be cancelled, and the real state is picked up from the live profile state when
+            // the launcher resumes.
+            setQuietMode(false, mAllApps.mActivityContext);
+            return;
+        }
         updateCurrentState(STATE_TRANSITION);
         setQuietMode(!enabled, mAllApps.mActivityContext);
     }
@@ -102,7 +112,17 @@ public class WorkProfileManager extends UserProfileManager
         } else {
             quietModeFlag = FLAG_QUIET_MODE_ENABLED;
         }
-        boolean isEnabled = !mAllApps.getAppsStore().hasModelFlag(quietModeFlag);
+        boolean isEnabled;
+        UserHandle profileUser = getProfileUser();
+        if (profileUser != null) {
+            // The model flag can be stale: the private space unlock can be cancelled, or the space
+            // can be locked from a system flow that does not deliver a profile broadcast. Read the
+            // live state so that the paused card stays visible until the profile is really
+            // available.
+            isEnabled = !mUserManager.isQuietModeEnabled(profileUser);
+        } else {
+            isEnabled = !mAllApps.getAppsStore().hasModelFlag(quietModeFlag);
+        }
         updateCurrentState(isEnabled ? STATE_ENABLED : STATE_DISABLED);
         if (mWorkUtilityView != null) {
             // reset the position of the button and clear IME insets.
