@@ -399,6 +399,12 @@
     <string name="settings_folder_creation" translatable="false">Create Folder</string>
 
     <!-- Strings for settings -->
+    <!-- Title for the home screen grid size setting. [CHAR LIMIT=50] -->
+    <string name="grid_size_title">Home screen grid</string>
+    <!-- Summary for the home screen grid size setting, %1$d is the number of columns and %2$d the number of rows. [CHAR LIMIT=50] -->
+    <string name="grid_size_summary">%1$d columns \u00d7 %2$d rows</string>
+    <!-- Entry label of a grid size option in the picker, %1$d is the number of columns and %2$d the number of rows. [CHAR LIMIT=20] -->
+    <string name="grid_size_entry">%1$d \u00d7 %2$d</string>
     <!-- Text explaining when the home screen will get rotated. [CHAR LIMIT=100] -->
     <string name="allow_rotation_desc">When phone is rotated</string>
     <!-- Title for Compose settings  [CHAR LIMIT=50] -->

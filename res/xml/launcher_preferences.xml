@@ -33,6 +33,12 @@
         android:title="@string/pref_sleep_gesture_title"
         android:summary="@string/pref_sleep_gesture_summary" />
 
+    <!-- Entries and values are populated at runtime from the device grid options. -->
+    <ListPreference
+        android:key="pref_grid_size"
+        android:persistent="false"
+        android:title="@string/grid_size_title" />
+
     <com.android.launcher3.settings.NotificationDotsPreference
         android:key="pref_icon_badging"
         android:title="@string/notification_dots_title"

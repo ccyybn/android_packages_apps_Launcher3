@@ -27,6 +27,7 @@ import static com.android.launcher3.InvariantDeviceProfile.TYPE_TABLET;
 import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.LauncherApps;
@@ -48,6 +49,7 @@ import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentManager;
+import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceFragmentCompat.OnPreferenceStartFragmentCallback;
@@ -59,16 +61,23 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.android.launcher3.BuildConfig;
 import com.android.launcher3.InvariantDeviceProfile;
+import com.android.launcher3.LauncherAppState;
 import com.android.launcher3.LauncherFiles;
 import com.android.launcher3.R;
+import com.android.launcher3.deviceprofile.parser.GridOption;
 import com.android.launcher3.display.DisplayController;
 import com.android.launcher3.display.LauncherDisplayInfo;
 import com.android.launcher3.lineage.LineageUtils;
 import com.android.launcher3.lineage.trust.TrustAppsActivity;
+import com.android.launcher3.model.GridMigrationOption;
 import com.android.launcher3.util.SafeCloseable;
 import com.android.launcher3.util.SettingsCache;
 import com.android.settingslib.widget.SettingsBasePreferenceFragment;
 import com.android.settingslib.widget.SettingsThemeHelper;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 
 /**
  * Settings activity for Launcher.
@@ -80,6 +89,8 @@ public class SettingsActivity extends FragmentActivity
     static final String DEVELOPER_OPTIONS_KEY = "pref_developer_options";
 
     public static final String FIXED_LANDSCAPE_MODE = "pref_fixed_landscape_mode";
+
+    private static final String GRID_SIZE_KEY = "pref_grid_size";
 
     private static final String NOTIFICATION_DOTS_PREFERENCE_KEY = "pref_icon_badging";
 
@@ -385,8 +396,78 @@ public class SettingsActivity extends FragmentActivity
                 case SHOW_HOTSEAT_QSB_KEY:
                     return launcherApps != null &&
                             launcherApps.isPackageEnabled(SEARCH_PACKAGE, myUserHandle());
+                case GRID_SIZE_KEY:
+                    initGridSizePreference((ListPreference) preference);
+                    return true;
             }
             return true;
+        }
+
+        /**
+         * Populates the grid size picker with the grid options defined in device_profiles.xml that
+         * can be reached from the current grid through the launcher grid migration, so that the
+         * existing workspace layout is carried over instead of being dropped.
+         */
+        private void initGridSizePreference(ListPreference pref) {
+            final Context context = getContext();
+            final InvariantDeviceProfile idp = InvariantDeviceProfile.INSTANCE.get(context);
+            final GridMigrationOption currentGrid =
+                    GridMigrationOption.Companion.from(idp.numColumns, idp.numRows);
+
+            final List<GridOption> options = new ArrayList<>(idp.parseAllGridOptions(context));
+            options.sort(Comparator.comparingInt((GridOption option) -> option.numColumns)
+                    .thenComparingInt(option -> option.numRows));
+
+            final List<CharSequence> entries = new ArrayList<>();
+            final List<CharSequence> values = new ArrayList<>();
+            final List<GridOption> usableOptions = new ArrayList<>();
+            String currentValue = null;
+            for (GridOption option : options) {
+                final GridMigrationOption targetGrid =
+                        GridMigrationOption.Companion.from(option.numColumns, option.numRows);
+                if (targetGrid == null) {
+                    continue;
+                }
+                if (currentGrid != null && !currentGrid.canMigrate(targetGrid,
+                        /* isAfterRestore= */ false)) {
+                    continue;
+                }
+                if (option.numColumns == idp.numColumns && option.numRows == idp.numRows) {
+                    currentValue = option.name;
+                }
+                entries.add(context.getString(R.string.grid_size_entry,
+                        option.numColumns, option.numRows));
+                values.add(option.name);
+                usableOptions.add(option);
+            }
+
+            pref.setPersistent(false);
+            pref.setEntries(entries.toArray(new CharSequence[0]));
+            pref.setEntryValues(values.toArray(new CharSequence[0]));
+            if (currentValue == null) {
+                currentValue = idp.numColumns + "x" + idp.numRows;
+            }
+            pref.setValue(currentValue);
+            pref.setSummary(context.getString(R.string.grid_size_summary,
+                    idp.numColumns, idp.numRows));
+
+            pref.setOnPreferenceChangeListener((preference, newValue) -> {
+                final String gridName = (String) newValue;
+                for (GridOption option : usableOptions) {
+                    if (gridName.equals(option.name)) {
+                        pref.setSummary(context.getString(R.string.grid_size_summary,
+                                option.numColumns, option.numRows));
+                        break;
+                    }
+                }
+                pref.setValue(gridName);
+                idp.setCurrentGrid(gridName);
+                // Triggers the grid migration on the model thread when launcher is alive; when it
+                // is not, the migration runs on the next launcher start instead.
+                LauncherAppState.getInstance(context).getModel()
+                        .reloadIfActive("grid-size-preference");
+                return false;
+            });
         }
 
         @Override
