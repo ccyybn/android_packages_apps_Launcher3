@@ -19,6 +19,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.ComponentInfo;
+import android.content.pm.PackageItemInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
@@ -85,13 +86,25 @@ public class LauncherIconProvider extends IconProvider {
     @Override
     public Drawable getIcon(ComponentInfo info, int iconDpi) {
         Drawable icon = loadGoogleDynamicIcon(info.packageName, iconDpi);
-        return icon != null ? icon : super.getIcon(info, iconDpi);
+        if (icon == null) {
+            icon = super.getIcon(info, iconDpi);
+        }
+        return SquareIconShapeClipper.wrapIfSquare(getIconCacheKey(info), icon);
     }
 
     @Override
     public Drawable getIcon(ApplicationInfo info, int iconDpi) {
         Drawable icon = loadGoogleDynamicIcon(info.packageName, iconDpi);
-        return icon != null ? icon : super.getIcon(info, iconDpi);
+        if (icon == null) {
+            icon = super.getIcon(info, iconDpi);
+        }
+        return SquareIconShapeClipper.wrapIfSquare(getIconCacheKey(info), icon);
+    }
+
+    private static String getIconCacheKey(PackageItemInfo info) {
+        return info instanceof ComponentInfo && !TextUtils.isEmpty(info.name)
+                ? info.packageName + "/" + info.name
+                : info.packageName;
     }
 
     @Override

@@ -43,6 +43,12 @@ import javax.inject.Provider
 /** Extension of LauncherIconProvider with system APIs and plugin support */
 private const val TAG = "LauncherIconProviderImpl"
 
+/**
+ * Bump this value whenever the way launcher icons are rendered changes, so that the icon cache
+ * regenerates the cached icons once with the new rendering.
+ */
+private const val ICON_RENDER_VERSION = 1
+
 @LauncherAppSingleton
 class LauncherIconProviderImpl
 @Inject
@@ -67,6 +73,7 @@ constructor(
         mSystemState.withAdditionalValues(
             (appInfo.sourceDir?.hashCode() ?: 0).toString(),
             appInfo.longVersionCode.toString(),
+            "rv=$ICON_RENDER_VERSION",
         )
 
     override fun loadPackageIcon(
