@@ -145,7 +145,11 @@ constructor(
                                 null -> UserType.MAIN
                                 USER_TYPE_PROFILE_MANAGED -> UserType.WORK
                                 USER_TYPE_PROFILE_CLONE -> UserType.CLONED
-                                USER_TYPE_PROFILE_PRIVATE -> UserType.PRIVATE
+                                // Report the private space profile as a work profile: its apps are
+                                // then shown in the second page of the app drawer, which reuses
+                                // the existing personal/work tabs and their pause control, instead
+                                // of the private space section at the bottom of the personal list.
+                                USER_TYPE_PROFILE_PRIVATE -> UserType.WORK
                                 else -> UserType.MAIN
                             },
                         userSerial = it.userSerialNumber.toLong(),
