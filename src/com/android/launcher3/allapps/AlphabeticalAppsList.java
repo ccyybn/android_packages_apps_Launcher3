@@ -26,6 +26,7 @@ import static com.android.launcher3.allapps.SectionDecorationInfo.ROUND_NOTHING;
 import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_PRIVATE_SPACE_PREINSTALLED_APPS_COUNT;
 import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_PRIVATE_SPACE_USER_INSTALLED_APPS_COUNT;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.text.Spannable;
 import android.text.SpannableString;
@@ -37,15 +38,19 @@ import androidx.annotation.VisibleForTesting;
 import androidx.recyclerview.widget.DiffUtil;
 
 import com.android.launcher3.Flags;
+import com.android.launcher3.Launcher;
+import com.android.launcher3.LauncherState;
 import com.android.launcher3.R;
 import com.android.launcher3.allapps.BaseAllAppsAdapter.AdapterItem;
 import com.android.launcher3.model.data.AppInfo;
 import com.android.launcher3.model.data.ItemInfo;
+import com.android.launcher3.util.ComponentKey;
 import com.android.launcher3.util.LabelComparator;
 import com.android.launcher3.views.ActivityContext;
 
 import java.io.PrintWriter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -110,6 +115,12 @@ public class AlphabeticalAppsList implements AllAppsStore.OnUpdateListener {
     private final SpannableString mPrivateProfileDividerBadge;
     private BaseAllAppsAdapter mAdapter;
     private AppInfoComparator mAppNameComparator;
+
+    /**
+     * Launch counts used to order the apps. It is refreshed whenever the drawer is not visible, so
+     * that launching an app never re-orders the icons that are currently on screen.
+     */
+    private Map<String, Integer> mLaunchCounts;
     private int mNumAppsPerRowAllApps;
     private int mNumAppRowsInAdapter;
     private Predicate<ItemInfo> mItemFilter;
@@ -257,12 +268,13 @@ public class AlphabeticalAppsList implements AllAppsStore.OnUpdateListener {
                         .filter(mPrivateProviderManager.getItemInfoMatcher());
             }
         }
-        appSteam = appSteam.sorted(mAppNameComparator);
-        privateAppStream = privateAppStream.sorted(mAppNameComparator);
+        appSteam = appSteam.sorted(getAppOrderComparator());
+        privateAppStream = privateAppStream.sorted(getAppOrderComparator());
 
         // As a special case for some languages (currently only Simplified Chinese), we may need to
-        // coalesce sections
-        if (mSortSections) {
+        // coalesce sections. This groups the apps by section again, which would undo the usage
+        // order, so it is only applied while no launch counts are known.
+        if (mSortSections && mLaunchCounts != null && mLaunchCounts.isEmpty()) {
             // Compute the section headers. We use a TreeMap with the section name comparator to
             // ensure that the sections are ordered when we iterate over it later
             appSteam = appSteam.collect(Collectors.groupingBy(
@@ -277,6 +289,67 @@ public class AlphabeticalAppsList implements AllAppsStore.OnUpdateListener {
         appSteam.forEachOrdered(mApps::add);
         privateAppStream.forEachOrdered(mPrivateApps::add);
         // Recompose the set of adapter items from the current set of apps
+        if (mSearchResults.isEmpty()) {
+            updateAdapterItems();
+        }
+    }
+
+    /**
+     * Returns the comparator used to order the apps in the drawer: most launched apps first,
+     * falling back to the regular name order when two apps have the same launch count.
+     */
+    private Comparator<AppInfo> getAppOrderComparator() {
+        final Map<String, Integer> counts = getLaunchCountsForSort();
+        if (counts.isEmpty()) {
+            return mAppNameComparator;
+        }
+        return (first, second) -> {
+            int countDiff = getLaunchCount(counts, second) - getLaunchCount(counts, first);
+            return countDiff != 0 ? countDiff : mAppNameComparator.compare(first, second);
+        };
+    }
+
+    private int getLaunchCount(Map<String, Integer> counts, AppInfo info) {
+        ComponentName component = info.getTargetComponent();
+        if (component == null) {
+            return 0;
+        }
+        Integer count = counts.get(new ComponentKey(component, info.user).toString());
+        return count == null ? 0 : count;
+    }
+
+    /**
+     * Returns the launch counts to order the apps with. While the drawer is visible the counts are
+     * frozen, so that launching an app does not re-order the icons in front of the user; they are
+     * re-read once the drawer is gone.
+     */
+    private Map<String, Integer> getLaunchCountsForSort() {
+        if (mLaunchCounts == null || !isAllAppsVisible()) {
+            mLaunchCounts = AppLaunchCounts.getCounts(mActivityContext.asContext());
+        }
+        return mLaunchCounts;
+    }
+
+    private boolean isAllAppsVisible() {
+        if (mActivityContext instanceof Launcher launcher) {
+            return launcher.isInState(LauncherState.ALL_APPS)
+                    || launcher.getAllAppsController().getProgress() < 1f;
+        }
+        return false;
+    }
+
+    /**
+     * Re-reads the launch counts and re-orders the apps. Called when the drawer starts opening, so
+     * that the new order is in place before anything is shown on screen.
+     */
+    public void refreshLaunchCountOrder() {
+        mLaunchCounts = AppLaunchCounts.getCounts(mActivityContext.asContext());
+        if (mApps.isEmpty() && mPrivateApps.isEmpty()) {
+            return;
+        }
+        Comparator<AppInfo> comparator = getAppOrderComparator();
+        mApps.sort(comparator);
+        mPrivateApps.sort(comparator);
         if (mSearchResults.isEmpty()) {
             updateAdapterItems();
         }

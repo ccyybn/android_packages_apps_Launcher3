@@ -1016,6 +1016,15 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         return mWorkManager;
     }
 
+    /** Re-reads the app launch counts and re-orders the drawer lists with them. */
+    public void refreshLaunchCountOrder() {
+        for (AdapterHolder holder : mAH) {
+            if (holder != null) {
+                holder.mAppsList.refreshLaunchCountOrder();
+            }
+        }
+    }
+
     /** Returns whether Private Profile has been setup. */
     public boolean hasPrivateProfile() {
         return mHasPrivateApps;

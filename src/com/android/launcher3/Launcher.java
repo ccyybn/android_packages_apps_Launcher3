@@ -1041,6 +1041,11 @@ public class Launcher extends StatefulActivity<LauncherState>
                 && !shouldEnableMouseInteractionChanges(mWorkspace.getContext()));
 
         mPrevLauncherState = mStateManager.getCurrentStableState();
+        if (ALL_APPS.equals(state) && mAppsView != null) {
+            // Re-order the apps by their launch counts before the drawer becomes visible, so that
+            // the new order never replaces icons the user is currently looking at.
+            mAppsView.refreshLaunchCountOrder();
+        }
         if (mPrevLauncherState != state && ALL_APPS.equals(state)
                 // Making sure mAllAppsSessionLogId is null to avoid double logging.
                 && mAllAppsSessionLogId == null) {
