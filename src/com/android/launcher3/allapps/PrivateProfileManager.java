@@ -20,6 +20,7 @@ import static android.view.View.GONE;
 import static android.view.View.INVISIBLE;
 import static android.view.View.VISIBLE;
 
+import static com.android.launcher3.LauncherSettings.Favorites.CONTAINER_PRIVATESPACE;
 import static com.android.launcher3.allapps.ActivityAllAppsContainerView.AdapterHolder.MAIN;
 import static com.android.launcher3.allapps.BaseAllAppsAdapter.VIEW_TYPE_ICON;
 import static com.android.launcher3.allapps.BaseAllAppsAdapter.VIEW_TYPE_PRIVATE_SPACE_HEADER;
@@ -212,6 +213,34 @@ public class PrivateProfileManager extends UserProfileManager {
 
         adapterItems.add(item);
         mAllApps.mAH.get(MAIN).mAdapter.notifyItemInserted(adapterItems.size() - 1);
+    }
+
+    /**
+     * Adds the Private Space launcher app as the "Add" tile of the private space tab. Tapping it
+     * offers installing apps and adding files to the private space.
+     */
+    public void addPrivateSpaceAppTile(List<BaseAllAppsAdapter.AdapterItem> adapterItems) {
+        for (AppInfo info : mAllApps.getAppsStore().getApps()) {
+            if (!AlphabeticalAppsList.PRIVATE_SPACE_PACKAGE.equals(info.getTargetPackage())) {
+                continue;
+            }
+            // TODO: Somehow do the theming bitmap change in the model layer.
+            info.bitmap = preparePSBitmapInfo();
+            info.title = getPSAppTitleOverride();
+            info.contentDescription = getPsAppContentDesc();
+            info.container = CONTAINER_PRIVATESPACE;
+            // The private space app is just an entry point for the two private space actions, so it
+            // cannot be pinned.
+            info.runtimeStatusFlags |= FLAG_NOT_PINNABLE;
+            // Use the private space app icon view type: the adapter wires both click and long
+            // press to the regular shortcut popup, which lists the shortcuts of the private space
+            // app ("Add files" and "Install apps") instead of launching the app.
+            adapterItems.add(BaseAllAppsAdapter.AdapterItem.asAppWithDecorationInfo(info,
+                    new SectionDecorationInfo(mAllApps.getContext(), ROUND_NOTHING),
+                    /* isPrivateSpaceApp= */ true));
+            return;
+        }
+        Log.w(TAG, "Private Space app not found");
     }
 
     /** Whether private profile should be hidden on Launcher. */

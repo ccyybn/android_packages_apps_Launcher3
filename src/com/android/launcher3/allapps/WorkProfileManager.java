@@ -196,6 +196,16 @@ public class WorkProfileManager extends UserProfileManager
      * Adds work profile specific adapter items to adapterItems and returns number of items added
      */
     public int addWorkItems(ArrayList<AdapterItem> adapterItems) {
+        if (isPrivateSpaceProfile()) {
+            if (getCurrentState() == WorkProfileManager.STATE_ENABLED) {
+                // The private space keeps its "Add" tile, which offers installing apps and
+                // adding files to the private space, as the first item of the tab.
+                mAllApps.getPrivateProfileManager().addPrivateSpaceAppTile(adapterItems);
+            } else if (getCurrentState() == WorkProfileManager.STATE_DISABLED) {
+                adapterItems.add(new AdapterItem(VIEW_TYPE_WORK_DISABLED_CARD));
+            }
+            return adapterItems.size();
+        }
         if (getCurrentState() == WorkProfileManager.STATE_DISABLED) {
             //add disabled card here.
             adapterItems.add(new AdapterItem(VIEW_TYPE_WORK_DISABLED_CARD));

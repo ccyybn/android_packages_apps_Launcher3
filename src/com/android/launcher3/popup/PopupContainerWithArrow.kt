@@ -441,11 +441,10 @@ private constructor(
 
             val container =
                 create<Launcher>(context = icon.context, originalView = icon, itemInfo = item)
-            if (Flags.expandableLongPressMenu()) {
-                container.showComposePopup(emptyList(), deepShortcutCount)
-            } else {
-                container.populateAndShowRows(deepShortcutCount, emptyList())
-            }
+            // Always use the plain rows for the private space app: the shortcuts are just its two
+            // actions (adding files and installing apps), so they are not pinned and keep the
+            // simple icon and label layout.
+            container.populateAndShowRows(deepShortcutCount, emptyList())
             container.requestFocus()
         }
 
