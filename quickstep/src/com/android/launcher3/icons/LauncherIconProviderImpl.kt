@@ -47,7 +47,7 @@ private const val TAG = "LauncherIconProviderImpl"
  * Bump this value whenever the way launcher icons are rendered changes, so that the icon cache
  * regenerates the cached icons once with the new rendering.
  */
-private const val ICON_RENDER_VERSION = 2
+private const val ICON_RENDER_VERSION = 6
 
 @LauncherAppSingleton
 class LauncherIconProviderImpl

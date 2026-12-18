@@ -20,6 +20,8 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.ComponentInfo;
 import android.content.pm.PackageItemInfo;
+import android.content.pm.LauncherActivityInfo;
+import android.content.pm.LauncherApps;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
@@ -27,6 +29,8 @@ import android.content.res.XmlResourceParser;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
+import android.os.Process;
+import android.os.UserHandle;
 import android.text.TextUtils;
 import android.util.ArrayMap;
 import android.util.Log;
@@ -43,7 +47,9 @@ import org.xmlpull.v1.XmlPullParser;
 
 import java.util.Calendar;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 import javax.inject.Inject;
 
@@ -64,6 +70,9 @@ public class LauncherIconProvider extends IconProvider {
             GOOGLE_CALENDAR_PACKAGE, "com.android.calendar.AllInOneActivity");
     private static final String DYNAMIC_ICONS_METADATA_KEY = ".dynamic_icons";
     private static final Map<String, ThemeData> DISABLED_MAP = Collections.emptyMap();
+
+    /** Launcher activities per package, used to only clip real app icons. */
+    private final Map<String, Set<String>> mLauncherActivities = new ArrayMap<>();
 
     private Map<String, ThemeData> mThemedIconMap;
 
@@ -89,6 +98,12 @@ public class LauncherIconProvider extends IconProvider {
         if (icon == null) {
             icon = super.getIcon(info, iconDpi);
         }
+        // Only real launcher entries (the icons shown in the drawer and on the workspace) take part
+        // in the icon shape clipping: widget providers and shortcut providers are loaded through
+        // the same provider but are not app icons.
+        if (!isLauncherComponent(info)) {
+            return icon;
+        }
         return SquareIconShapeClipper.wrapIfSquare(getIconCacheKey(info), icon);
     }
 
@@ -101,10 +116,54 @@ public class LauncherIconProvider extends IconProvider {
         return SquareIconShapeClipper.wrapIfSquare(getIconCacheKey(info), icon);
     }
 
+    /**
+     * Returns whether the given component is an activity that the launcher shows as an app entry,
+     * i.e. it resolves for {@code MAIN}/{@code LAUNCHER}. The result is cached per package.
+     */
+    private boolean isLauncherComponent(ComponentInfo info) {
+        ComponentName component = info.getComponentName();
+        if (component == null) {
+            return false;
+        }
+        // Icons are loaded for profiles as well (for example the private space), so the launcher
+        // activities have to be queried for the user the icon belongs to, not for the main user.
+        UserHandle user = info.applicationInfo != null
+                ? UserHandle.getUserHandleForUid(info.applicationInfo.uid)
+                : Process.myUserHandle();
+        String packageName = component.getPackageName();
+        String cacheKey = packageName + "#" + user.hashCode();
+        Set<String> launcherActivities = mLauncherActivities.get(cacheKey);
+        if (launcherActivities == null) {
+            launcherActivities = new HashSet<>();
+            LauncherApps launcherApps = mContext.getSystemService(LauncherApps.class);
+            if (launcherApps != null) {
+                for (LauncherActivityInfo activityInfo
+                        : launcherApps.getActivityList(packageName, user)) {
+                    launcherActivities.add(activityInfo.getComponentName().getClassName());
+                }
+            }
+            mLauncherActivities.put(cacheKey, launcherActivities);
+        }
+        return launcherActivities.contains(component.getClassName());
+    }
+
+    /**
+     * Key used to cache the silhouette analysis of an icon. It contains the component and the
+     * version of the app, so that an app update is analyzed again instead of reusing the verdict
+     * of its previous icon.
+     */
     private static String getIconCacheKey(PackageItemInfo info) {
-        return info instanceof ComponentInfo && !TextUtils.isEmpty(info.name)
+        String key = info instanceof ComponentInfo && !TextUtils.isEmpty(info.name)
                 ? info.packageName + "/" + info.name
                 : info.packageName;
+        ApplicationInfo appInfo = info instanceof ComponentInfo componentInfo
+                ? componentInfo.applicationInfo
+                : (ApplicationInfo) info;
+        if (appInfo != null) {
+            key += "#" + Integer.toHexString(String.valueOf(appInfo.sourceDir).hashCode())
+                    + ":" + appInfo.longVersionCode;
+        }
+        return key;
     }
 
     @Override

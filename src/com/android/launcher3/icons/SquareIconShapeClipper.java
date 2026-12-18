@@ -20,6 +20,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
@@ -27,6 +28,7 @@ import android.util.Log;
 
 import androidx.annotation.Nullable;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -35,8 +37,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * artwork fills the configured launcher icon shape and is clipped by it, instead of being scaled
  * down and drawn on top of a background plate.
  *
- * <p>Icons with any other silhouette, adaptive icons and icons whose artwork does not reach the
- * drawable edges keep the regular wrapping behavior.
+ * <p>Only icons that already cover their own bounds with a square silhouette take part, so the
+ * artwork is drawn 1:1 and is never scaled or stretched. Everything else, including adaptive
+ * icons, keeps the regular wrapping behavior.
  */
 public final class SquareIconShapeClipper {
 
@@ -48,22 +51,23 @@ public final class SquareIconShapeClipper {
     /** Alpha value above which a pixel is considered part of the artwork. */
     private static final int ALPHA_THRESHOLD = 40;
 
-    /** Allowed aspect ratio range of the visible silhouette. */
-    private static final float MIN_ASPECT_RATIO = 0.9f;
-    private static final float MAX_ASPECT_RATIO = 1.1f;
+    /** The artwork has to reach the drawable edges, otherwise it is not a full bleed icon. */
+    private static final float MIN_COVERAGE = 0.98f;
+
+    /** The silhouette has to be square up to this tolerance. */
+    private static final float MIN_ASPECT = 0.98f;
+    private static final float MAX_ASPECT = 1.02f;
 
     /** Minimum fraction of the silhouette's bounding box that the artwork has to cover. */
     private static final float MIN_FILL_RATIO = 0.85f;
 
-    /** The artwork has to reach the drawable edges, otherwise it is not treated as a square. */
-    private static final float MIN_BOUNDS_COVERAGE = 0.9f;
-
     /**
-     * Bounds aspect ratio limits implied by the silhouette limits above: artwork that reaches the
-     * drawable edges has the aspect ratio of the drawable itself.
+     * Adaptive icon layers are laid out bigger than the icon bounds by the extra inset fraction,
+     * so the artwork is inset by the matching ratio to fill the icon bounds exactly.
      */
-    private static final float MIN_BOUNDS_ASPECT_RATIO = MIN_ASPECT_RATIO * MIN_BOUNDS_COVERAGE;
-    private static final float MAX_BOUNDS_ASPECT_RATIO = MAX_ASPECT_RATIO / MIN_BOUNDS_COVERAGE;
+    private static final float INSET =
+            AdaptiveIconDrawable.getExtraInsetFraction()
+                    / (1 + 2 * AdaptiveIconDrawable.getExtraInsetFraction());
 
     private static final Map<String, Analysis> sCache = new ConcurrentHashMap<>();
 
@@ -71,8 +75,7 @@ public final class SquareIconShapeClipper {
 
     /**
      * Returns {@code icon} wrapped into an adaptive icon that fills the configured launcher icon
-     * shape when it is a square or rounded square legacy icon, and the drawable unchanged
-     * otherwise.
+     * shape when it is a full bleed square legacy icon, and the drawable unchanged otherwise.
      *
      * @param cacheKey identifier used to cache the silhouette analysis, can be {@code null}
      */
@@ -85,78 +88,91 @@ public final class SquareIconShapeClipper {
         }
         Analysis analysis = cacheKey == null ? null : sCache.get(cacheKey);
         if (analysis == null) {
+            long start = System.nanoTime();
             analysis = analyze(icon);
+            long tookNanos = System.nanoTime() - start;
+            String key = cacheKey == null ? "<no-key>" : cacheKey;
             if (cacheKey != null) {
                 sCache.put(cacheKey, analysis);
             }
+            // Only the icons that reach this point are logged: the list is exactly the set of
+            // icons the algorithm looked at.
+            Log.d(TAG, key + " " + analysis.detail + " -> " + (analysis.isSquare ? "CLIP" : "keep")
+                    + (analysis.fast ? " (fast)"
+                    : String.format(Locale.ENGLISH, " (%.2fms)", tookNanos / 1_000_000f)));
+        } else {
+            Log.v(TAG, (cacheKey == null ? "<no-key>" : cacheKey) + " cached");
         }
-        return analysis.isSquare ? createShapeFillingIcon(icon, analysis.backgroundColor) : icon;
+        return analysis.isSquare ? createShapeFillingIcon(icon, analysis) : icon;
     }
 
     /**
      * Wraps the artwork into an adaptive icon whose foreground covers the whole icon shape, so
-     * that the shape mask clips the artwork instead of shrinking it.
+     * that the shape mask clips the artwork instead of shrinking it. The artwork is drawn 1:1.
      */
-    private static Drawable createShapeFillingIcon(Drawable icon, int backgroundColor) {
-        // Adaptive icon layers are laid out bigger than the icon bounds by the extra inset
-        // fraction, so inset the artwork by the matching ratio to make it fill the icon bounds.
-        float extraInset = AdaptiveIconDrawable.getExtraInsetFraction();
-        float inset = extraInset / (1 + 2 * extraInset);
+    private static Drawable createShapeFillingIcon(Drawable icon, Analysis analysis) {
         AdaptiveIconDrawable result = new AdaptiveIconDrawable(
-                new ColorDrawable(backgroundColor),
-                new InsetDrawable(icon, inset, inset, inset, inset));
+                new ColorDrawable(analysis.backgroundColor),
+                new InsetDrawable(icon, INSET, INSET, INSET, INSET));
         result.setBounds(0, 0, 1, 1);
         return result;
     }
 
-    /** Renders the icon into a small raster and measures its visible silhouette. */
+    /** Decides whether the icon is a full bleed square icon, without reading pixels when possible. */
     private static Analysis analyze(Drawable icon) {
         int width = icon.getIntrinsicWidth();
         int height = icon.getIntrinsicHeight();
+        if (width <= 0 || height <= 0) {
+            return notSquare("no-intrinsic-size");
+        }
+        float boundsAspect = (float) width / height;
+        if (boundsAspect < MIN_ASPECT || boundsAspect > MAX_ASPECT) {
+            return notSquare(String.format(Locale.ENGLISH, "bounds-aspect=%.2f", boundsAspect));
+        }
 
-        // Artwork that reaches the drawable edges has the aspect ratio of the drawable itself, so
-        // a drawable with a clearly non-square aspect ratio can be rejected without rendering it.
-        if (width > 0 && height > 0) {
-            float boundsAspectRatio = (float) width / height;
-            if (boundsAspectRatio < MIN_BOUNDS_ASPECT_RATIO
-                    || boundsAspectRatio > MAX_BOUNDS_ASPECT_RATIO) {
-                return Analysis.NOT_SQUARE;
+        // An opaque bitmap without padding covers its bounds by definition: it does not have to be
+        // rasterized to know that it is a full bleed square icon.
+        if (icon instanceof BitmapDrawable bitmapDrawable) {
+            Bitmap bitmap = bitmapDrawable.getBitmap();
+            if (bitmap != null && !bitmap.hasAlpha() && hasNoPadding(bitmapDrawable)
+                    && bitmap.getWidth() == width && bitmap.getHeight() == height) {
+                // The background is never visible for an opaque icon drawn 1:1.
+                return Analysis.square(Color.BLACK, "opaque-square", true);
             }
         }
 
-        if (width <= 0 || height <= 0) {
-            width = DETECT_SIZE;
-            height = DETECT_SIZE;
-        } else if (width > DETECT_SIZE || height > DETECT_SIZE) {
-            float scale = (float) DETECT_SIZE / Math.max(width, height);
-            width = Math.max(1, Math.round(width * scale));
-            height = Math.max(1, Math.round(height * scale));
+        int rasterWidth = width;
+        int rasterHeight = height;
+        if (rasterWidth > DETECT_SIZE || rasterHeight > DETECT_SIZE) {
+            float scale = (float) DETECT_SIZE / Math.max(rasterWidth, rasterHeight);
+            rasterWidth = Math.max(1, Math.round(rasterWidth * scale));
+            rasterHeight = Math.max(1, Math.round(rasterHeight * scale));
         }
 
-        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Bitmap bitmap = Bitmap.createBitmap(rasterWidth, rasterHeight, Bitmap.Config.ARGB_8888);
         Rect oldBounds = new Rect(icon.getBounds());
         try {
-            icon.setBounds(0, 0, width, height);
+            icon.setBounds(0, 0, rasterWidth, rasterHeight);
             icon.draw(new Canvas(bitmap));
         } catch (Throwable t) {
             Log.d(TAG, "Unable to render icon for silhouette analysis", t);
-            return Analysis.NOT_SQUARE;
+            return notSquare("render-failed");
         } finally {
             icon.setBounds(oldBounds);
         }
 
-        int[] pixels = new int[width * height];
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+        int[] pixels = new int[rasterWidth * rasterHeight];
+        bitmap.getPixels(pixels, 0, rasterWidth, 0, 0, rasterWidth, rasterHeight);
         bitmap.recycle();
 
-        int minX = width;
-        int minY = height;
+        int minX = rasterWidth;
+        int minY = rasterHeight;
         int maxX = -1;
         int maxY = -1;
         int visibleCount = 0;
-        for (int y = 0; y < height; y++) {
-            int rowOffset = y * width;
-            for (int x = 0; x < width; x++) {
+        for (int y = 0; y < rasterHeight; y++) {
+            int rowOffset = y * rasterWidth;
+            for (int x = 0; x < rasterWidth; x++) {
                 if ((pixels[rowOffset + x] >>> 24) <= ALPHA_THRESHOLD) {
                     continue;
                 }
@@ -168,27 +184,39 @@ public final class SquareIconShapeClipper {
             }
         }
         if (maxX < 0 || maxY < 0) {
-            return Analysis.NOT_SQUARE;
+            return notSquare("no-visible-artwork");
         }
 
         int visibleWidth = maxX - minX + 1;
         int visibleHeight = maxY - minY + 1;
-        if (visibleWidth < width * MIN_BOUNDS_COVERAGE
-                || visibleHeight < height * MIN_BOUNDS_COVERAGE) {
-            return Analysis.NOT_SQUARE;
+        float coverageX = visibleWidth / (float) rasterWidth;
+        float coverageY = visibleHeight / (float) rasterHeight;
+        if (coverageX < MIN_COVERAGE || coverageY < MIN_COVERAGE) {
+            return notSquare(String.format(Locale.ENGLISH, "coverage=%.2fx%.2f",
+                    coverageX, coverageY));
         }
 
-        float aspectRatio = (float) visibleWidth / visibleHeight;
-        if (aspectRatio < MIN_ASPECT_RATIO || aspectRatio > MAX_ASPECT_RATIO) {
-            return Analysis.NOT_SQUARE;
+        float aspect = (float) visibleWidth / visibleHeight;
+        if (aspect < MIN_ASPECT || aspect > MAX_ASPECT) {
+            return notSquare(String.format(Locale.ENGLISH, "aspect=%.2f", aspect));
         }
 
-        float fillRatio = (float) visibleCount / (visibleWidth * visibleHeight);
-        if (fillRatio < MIN_FILL_RATIO) {
-            return Analysis.NOT_SQUARE;
+        float fill = (float) visibleCount / (visibleWidth * visibleHeight);
+        if (fill < MIN_FILL_RATIO) {
+            return notSquare(String.format(Locale.ENGLISH, "fill=%.2f", fill));
         }
 
-        return new Analysis(true, sampleBorderColor(pixels, width, minX, minY, maxX, maxY));
+        return Analysis.square(sampleBorderColor(pixels, rasterWidth, minX, minY, maxX, maxY),
+                String.format(Locale.ENGLISH, "coverage=%.2fx%.2f aspect=%.2f fill=%.2f",
+                        coverageX, coverageY, aspect, fill),
+                false);
+    }
+
+    private static boolean hasNoPadding(BitmapDrawable drawable) {
+        Rect padding = new Rect();
+        drawable.getPadding(padding);
+        return padding.left == 0 && padding.top == 0
+                && padding.right == 0 && padding.bottom == 0;
     }
 
     /**
@@ -231,17 +259,28 @@ public final class SquareIconShapeClipper {
         return Color.rgb((int) (sumR / count), (int) (sumG / count), (int) (sumB / count));
     }
 
+    private static Analysis notSquare(String detail) {
+        return new Analysis(false, Color.WHITE, detail, false);
+    }
+
     /** Result of the silhouette analysis of a single icon. */
     private static final class Analysis {
 
-        static final Analysis NOT_SQUARE = new Analysis(false, Color.WHITE);
-
         final boolean isSquare;
         final int backgroundColor;
+        final String detail;
+        /** True when the decision was taken without rasterizing the icon. */
+        final boolean fast;
 
-        Analysis(boolean isSquare, int backgroundColor) {
+        Analysis(boolean isSquare, int backgroundColor, String detail, boolean fast) {
             this.isSquare = isSquare;
             this.backgroundColor = backgroundColor;
+            this.detail = detail;
+            this.fast = fast;
+        }
+
+        static Analysis square(int backgroundColor, String detail, boolean fast) {
+            return new Analysis(true, backgroundColor, detail, fast);
         }
     }
 }
