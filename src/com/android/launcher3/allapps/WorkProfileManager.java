@@ -130,6 +130,11 @@ public class WorkProfileManager extends UserProfileManager
      * Creates and attaches for profile toggle button to {@link ActivityAllAppsContainerView}
      */
     public boolean attachWorkUtilityViews() {
+        if (isPrivateSpaceProfile()) {
+            // The private space reuses the work tab, but the work profile pause control is hidden
+            // for it.
+            return false;
+        }
         if (!mAllApps.getAppsStore().hasModelFlag(
                 FLAG_HAS_SHORTCUT_PERMISSION | FLAG_QUIET_MODE_CHANGE_PERMISSION)) {
             Log.e(TAG, "unable to attach work mode switch; Missing required permissions");
@@ -164,6 +169,12 @@ public class WorkProfileManager extends UserProfileManager
     @Nullable
     public WorkUtilityView getWorkUtilityView() {
         return mWorkUtilityView;
+    }
+
+    /** Returns whether the profile being shown in the work tab is the private space profile. */
+    private boolean isPrivateSpaceProfile() {
+        final UserHandle profileUser = getProfileUser();
+        return profileUser != null && mUserCache.isPrivateSpaceProfile(profileUser);
     }
 
     private ActivityAllAppsContainerView.AdapterHolder getAH() {

@@ -25,6 +25,7 @@ import com.android.launcher3.dagger.LauncherComponentProvider.appComponent
 import com.android.launcher3.graphics.ThemeManager
 import com.android.launcher3.pm.UserCache
 import com.android.launcher3.util.UserIconInfo
+import com.android.users.UserType
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -60,7 +61,14 @@ internal constructor(
     }
 
     override fun getUserInfo(user: UserHandle): UserIconInfo {
-        return userCache.getUserInfo(user)
+        val info = userCache.getUserInfo(user)
+        // Private space apps are reported as work profile apps so that they show up in the work
+        // tab, but they must not be badged as work apps.
+        return if (userCache.isPrivateSpaceProfile(user)) {
+            UserIconInfo(user, UserType.MAIN, info.userSerial)
+        } else {
+            info
+        }
     }
 
     override fun close() {

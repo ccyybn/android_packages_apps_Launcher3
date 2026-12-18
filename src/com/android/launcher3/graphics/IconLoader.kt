@@ -146,10 +146,13 @@ constructor(
         }
 
         if (badge == null) {
+            // Private space apps are reported as work profile apps to get them into the work tab,
+            // but they are not badged as work apps.
+            val badgeFlags =
+                if (userCache.isPrivateSpaceProfile(info.user)) FlagOp.NO_OP
+                else userCache.getUserInfo(info.user).applyBitmapInfoFlags(FlagOp.NO_OP)
             badge =
-                BitmapInfo.LOW_RES_INFO.withFlags(
-                        userCache.getUserInfo(info.user).applyBitmapInfoFlags(FlagOp.NO_OP)
-                    )
+                BitmapInfo.LOW_RES_INFO.withFlags(badgeFlags)
                     .getBadgeDrawable(context, useTheme) ?: ColorDrawable(Color.TRANSPARENT)
         }
         return Result(result, badge)

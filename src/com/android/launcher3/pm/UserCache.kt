@@ -59,6 +59,16 @@ constructor(
     val userManagerState: UserManagerState
         get() = _userInfoMap ?: rebuildUserCache()
 
+    /** Users which are the private space profile, in their original reported user type. */
+    @Volatile private var _privateSpaceUsers: Set<UserHandle> = emptySet()
+
+    /** Returns whether the given user is the private space profile. */
+    fun isPrivateSpaceProfile(user: UserHandle): Boolean {
+        // Ensure the user cache has been populated at least once.
+        userManagerState
+        return _privateSpaceUsers.contains(user)
+    }
+
     private val _userChanges = MutableListenableStream<UserChangeEvent>()
 
     /** Stream for listening to user manager changes */
@@ -107,13 +117,23 @@ constructor(
     }
 
     @WorkerThread
-    private fun rebuildUserCache(): UserManagerState =
-        UserManagerState(
-                fetchSafe(emptyList<UserHandle>()) { userProfiles }
+    private fun rebuildUserCache(): UserManagerState {
+        val profiles = fetchSafe(emptyList<UserHandle>()) { userProfiles }
+        // The private space profile is reported as a work profile (see buildCachedUserInfo), so
+        // remember the original user type for the callers which need to tell them apart.
+        _privateSpaceUsers = profiles.filterTo(HashSet()) { isPrivateSpaceUser(it) }
+        return UserManagerState(
+                profiles
                     .mapNotNull { buildCachedUserInfo(it) }
                     .associateBy { it.iconInfo.user }
             )
             .also { _userInfoMap = it }
+    }
+
+    private fun isPrivateSpaceUser(user: UserHandle): Boolean =
+        context.getSystemService(LauncherApps::class.java)
+            ?.getLauncherUserInfo(user)
+            ?.userType == USER_TYPE_PROFILE_PRIVATE
 
     private fun buildCachedUserInfo(user: UserHandle): CachedUserInfo? {
         if (!ATLEAST_V) {
