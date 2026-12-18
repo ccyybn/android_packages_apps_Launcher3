@@ -22,6 +22,7 @@ import android.content.Intent
 import android.content.Intent.ACTION_DATE_CHANGED
 import android.content.Intent.ACTION_TIMEZONE_CHANGED
 import android.content.Intent.ACTION_TIME_CHANGED
+import android.content.pm.LauncherApps
 import android.os.Process.myUserHandle
 import android.os.UserHandle
 import android.text.TextUtils
@@ -52,24 +53,30 @@ constructor(
     private val calendar = context.parseComponentOrNull(R.string.calendar_component_name)
     private val clock = context.parseComponentOrNull(R.string.clock_component_name)
 
+    private val calendarPackages: List<String> =
+        listOfNotNull(calendar?.packageName, LauncherIconProvider.GOOGLE_CALENDAR_PACKAGE)
+            .distinct()
+    private val clockPackages: List<String> =
+        listOfNotNull(clock?.packageName, LauncherIconProvider.GOOGLE_CLOCK_PACKAGE).distinct()
+    private val launcherApps = context.getSystemService(LauncherApps::class.java)
+
     private val _changes = MutableListenableStream<PackageUserKey>()
     val changes = _changes.asListenable()
 
     init {
-        if (calendar != null || clock != null) {
-            val receiver =
-                SimpleBroadcastReceiver(context = context, executor = executor) { handleIntent(it) }
-            receiver.register(
-                actionsFilter(ACTION_TIMEZONE_CHANGED, ACTION_TIME_CHANGED, ACTION_DATE_CHANGED)
-            )
-            lifecycleTracker.addCloseable(receiver)
-        }
+        val receiver =
+            SimpleBroadcastReceiver(context = context, executor = executor) { handleIntent(it) }
+        receiver.register(
+            actionsFilter(ACTION_TIMEZONE_CHANGED, ACTION_TIME_CHANGED, ACTION_DATE_CHANGED)
+        )
+        lifecycleTracker.addCloseable(receiver)
     }
 
     private fun handleIntent(intent: Intent) {
         when (intent.action) {
             ACTION_TIMEZONE_CHANGED -> {
-                if (clock != null) notifyIconChanged(clock.packageName, myUserHandle())
+                val user = myUserHandle()
+                clockPackages.forEach { notifyIconChangedIfEnabled(it, user) }
                 dispatchCalendarIconChanged()
             }
 
@@ -79,8 +86,15 @@ constructor(
     }
 
     private fun dispatchCalendarIconChanged() {
-        if (calendar != null)
-            userCache.userProfiles.forEach { notifyIconChanged(calendar.packageName, it) }
+        calendarPackages.forEach { packageName ->
+            userCache.userProfiles.forEach { notifyIconChangedIfEnabled(packageName, it) }
+        }
+    }
+
+    private fun notifyIconChangedIfEnabled(packageName: String, user: UserHandle) {
+        if (launcherApps?.isPackageEnabled(packageName, user) == true) {
+            notifyIconChanged(packageName, user)
+        }
     }
 
     /** Notifies icon change event for [packageName] corresponding to [user] */
